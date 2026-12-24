@@ -1,0 +1,55 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Maison Liquid - demo</title><body style="margin:0">
+<!-- Demo with fake data: open this file in a browser. Add ?rose, ?indigo... for another palette, #room or #grid for another view, #fr for French.
+     Icons: Material Design Icons (Apache 2.0) loaded from jsDelivr; in Home Assistant they are built in. Camera pictures are drawn below. -->
+<script>
+if (!customElements.get('ha-icon')) customElements.define('ha-icon', class extends HTMLElement {
+  static observedAttributes = ['icon'];
+  attributeChangedCallback() { this.paint(); } connectedCallback() { this.paint(); }
+  paint() {
+    const n = (this.getAttribute('icon') || '').replace('mdi:', ''), u = `url("https://cdn.jsdelivr.net/npm/@mdi/svg@7.4.47/svg/${encodeURIComponent(n)}.svg") center/contain no-repeat`, s = this.style;
+    s.display = 'inline-block'; s.width = s.height = 'var(--mdc-icon-size,24px)'; s.background = 'currentColor'; s.webkitMask = s.mask = u;
+  }
+});
+try { localStorage.setItem('maison-liquid-nuit', 'non'); localStorage.setItem('maison-liquid-pal', location.search.slice(1) || 'bleu'); } catch (_) {}
+/* four small drawn scenes instead of real cameras */
+const SCENES_DEMO = [['#7ec3f2', '#dff1ff', '#5f9e57', '#3f7a45'], ['#f6b27a', '#ffe3c0', '#6d8f4e', '#4b6b3a'], ['#27365f', '#5a6fa6', '#2c4a45', '#1d3330'], ['#a9c7d9', '#eef5f8', '#8a9a7a', '#66755a']];
+let demoN = 0;
+const scene = k => {
+  const c = document.createElement('canvas'); c.width = 960; c.height = 540; const g = c.getContext('2d'), p = SCENES_DEMO[k];
+  const hill = (y, h, col, f) => { g.fillStyle = col; g.beginPath(); g.moveTo(0, 540); for (let x = 0; x <= 960; x += 20) g.lineTo(x, y + Math.sin(x / f + k * 2) * h); g.lineTo(960, 540); g.fill(); };
+  const draw = () => {
+    const t = Date.now() / 1000, sky = g.createLinearGradient(0, 0, 0, 380); sky.addColorStop(0, p[0]); sky.addColorStop(1, p[1]); g.fillStyle = sky; g.fillRect(0, 0, 960, 540);
+    g.fillStyle = k === 2 ? '#f4f1dc' : '#fff6d6'; g.beginPath(); g.arc(700 - k * 90, 110 + k * 12, 38, 0, 7); g.fill();
+    g.fillStyle = '#ffffff70'; for (let i = 0; i < 3; i++) { const x = (i * 380 + t * 8 + k * 120) % 1160 - 100; g.beginPath(); g.ellipse(x, 120 + i * 34, 90, 20, 0, 0, 7); g.ellipse(x + 40, 106 + i * 34, 50, 22, 0, 0, 7); g.fill(); }
+    hill(330, 26, p[2], 150); hill(400, 16, p[3], 90);
+    g.fillStyle = '#e9e2d6'; g.fillRect(150 + k * 150, 290, 190, 130); g.fillStyle = '#a4553f'; g.beginPath(); g.moveTo(130 + k * 150, 292); g.lineTo(245 + k * 150, 215); g.lineTo(360 + k * 150, 292); g.fill();
+    g.fillStyle = k === 2 ? '#ffd98a' : '#7fa8c4'; g.fillRect(175 + k * 150, 320, 42, 38); g.fillRect(275 + k * 150, 320, 42, 38); g.fillStyle = '#6b4a3a'; g.fillRect(229 + k * 150, 350, 34, 70);
+  };
+  draw(); setInterval(draw, 200); return c.captureStream(5);
+};
+window.RTCPeerConnection = class {
+  addTransceiver() {} addIceCandidate() { return Promise.resolve(); } setRemoteDescription() { return Promise.resolve(); } close() {}
+  createOffer() { return Promise.resolve({ type: 'offer', sdp: '' }); }
+  setLocalDescription() { this.localDescription = { sdp: '' }; setTimeout(() => this.ontrack?.({ track: scene(demoN++ % 4).getVideoTracks()[0] }), 50); return Promise.resolve(); }
+};
+</script>
+<script src="maison-liquid.js"></script>
+<script>
+const now = new Date().toISOString(), S = {}, E = {};
+const add = (id, state, attributes = {}, area) => { S[id] = { entity_id: id, state, attributes, last_changed: now }; if (area) E[id] = { area_id: area }; };
+['camera.entrance', 'camera.garden', 'camera.garage', 'camera.driveway'].forEach((i, n) => add(i, 'idle', { friendly_name: ['Entrance', 'Garden', 'Garage', 'Driveway'][n] }));
+add('light.ceiling', 'on', { friendly_name: 'Ceiling', supported_color_modes: ['brightness'], brightness: 180 }, 'living_room');
+add('light.spots', 'off', { friendly_name: 'Spots', supported_color_modes: ['brightness'] }, 'living_room');
+add('light.strip', 'on', { friendly_name: 'LED strip', supported_color_modes: ['brightness'], brightness: 90 }, 'bedroom');
+add('light.kitchen', 'off', { friendly_name: 'Kitchen' }, 'kitchen');
+add('light.desk', 'on', { friendly_name: 'Desk lamp', supported_color_modes: ['brightness'], brightness: 140 }, 'office');
+add('cover.garage', 'closed', { friendly_name: 'Garage door', device_class: 'garage' }, 'garage');
+add('weather.home', 'sunny', { temperature: 22 });
+add('calendar.home', 'off', { friendly_name: 'Home calendar' });
+add('climate.living_room', 'cool', { friendly_name: 'Air conditioner', current_temperature: 23, temperature: 22, hvac_modes: ['off', 'cool'] }, 'living_room');
+add('lock.front_door', 'locked', { friendly_name: 'Front door' }, 'living_room');
+const card = document.createElement('maison-liquid'); card.setConfig({ room_icons: { office: 'desk', garage: 'garage' } }); document.body.append(card);
+card.hass = { language: location.hash === '#fr' ? 'fr' : 'en', states: S, entities: E, devices: {}, areas: { living_room: { name: 'Living room' }, bedroom: { name: 'Bedroom' }, kitchen: { name: 'Kitchen' }, office: { name: 'Office' }, garage: { name: 'Garage' } }, user: { name: 'Alex' }, config: { latitude: 48.86, longitude: 2.35 }, callWS: () => Promise.reject(), callApi: () => Promise.resolve([]), callService: () => Promise.resolve(), connection: { subscribeMessage: () => Promise.resolve(() => {}) } };
+if (location.hash === '#room') setTimeout(() => { card.open('room', 'living_room'); card.shadowRoot.querySelector('.sheet').style.transition = card.shadowRoot.querySelector('.veil').style.transition = 'none'; }, 300);
+if (location.hash === '#grid') setTimeout(() => card.shadowRoot.querySelector('[data-a="grid"]').click(), 1500);
+</script></body></html>
