@@ -1,0 +1,165 @@
+<!doctype html><meta charset="utf-8"><title>Maison Liquid - tests</title>
+<!-- Open in a browser: every line must start with OK. Fake data, no Home Assistant needed. -->
+<pre id="out" style="position:fixed;z-index:99;background:#fff;color:#000;max-height:100vh;overflow:auto"></pre>
+<script>
+window.erreurs = []; addEventListener('error', e => erreurs.push(e.message)); addEventListener('unhandledrejection', e => erreurs.push('promise: ' + (e.reason?.message || e.reason)));
+customElements.define('ha-icon', class extends HTMLElement {});
+Object.keys(localStorage).filter(k => k.startsWith('maison-liquid-')).forEach(k => localStorage.removeItem(k));
+</script>
+<script src="../maison-liquid.js"></script>
+<script>
+const wait = ms => new Promise(r => setTimeout(r, ms)), out = document.getElementById('out'); let bad = 0, total = 0;
+const ok = (n, c, x = '') => { total++; if (!c) bad++; out.textContent += (c ? 'OK   ' : 'FAIL ') + n + (c ? '' : ' -> ' + JSON.stringify(x)) + '\n'; };
+const mk = async (states, { cfg = {}, area = {}, areas = {}, lat = 48.86, lon = 2.35, attach = true, lang = 'fr', time } = {}) => {
+  const S = {}, E = {}, calls = [], subs = []; for (const [i, [s, a = {}]] of Object.entries(states)) { S[i] = { entity_id: i, state: s, attributes: a, last_changed: new Date().toISOString() }; E[i] = area[i] ? { area_id: area[i] } : {}; }
+  const c = document.createElement('maison-liquid'); c.setConfig(cfg); if (attach) document.body.append(c);
+  c.hass = { language: lang, locale: { language: lang, time_format: time }, states: S, entities: E, devices: {}, areas: Object.fromEntries(Object.entries(areas).map(([k, v]) => [k, { name: v }])), user: { name: 'Alex' }, config: { latitude: lat, longitude: lon }, callWS: () => Promise.reject(), callApi: () => Promise.resolve([]), callService: (d, s, x) => { calls.push([d + '.' + s, x.entity_id]); return Promise.resolve(); }, connection: { subscribeMessage: (f, m) => { subs.push(m.entity_id); return Promise.resolve(() => { subs.splice(subs.indexOf(m.entity_id), 1); }); } } };
+  const up = async x => { const s = { ...c._h.states }, e = { ...c._h.entities }; for (const [i, v] of Object.entries(x)) if (v) { s[i] = { entity_id: i, state: v[0], attributes: v[1] || s[i]?.attributes || {}, last_changed: new Date().toISOString() }; e[i] ??= {}; } else delete s[i]; c.hass = { ...c._h, states: s, entities: e }; await Promise.race([new Promise(r => requestAnimationFrame(() => setTimeout(r, 60))), wait(9000)]); };   /* the card redraws at the next frame */
+  await wait(60); const q = s => c.shadowRoot.querySelector(s), qa = s => [...c.shadowRoot.querySelectorAll(s)];
+  const ev = (el, t, x = {}) => { const r = el.getBoundingClientRect(); el.dispatchEvent(new PointerEvent(t, { bubbles: true, composed: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2, pointerType: 'mouse', button: t === 'pointermove' ? -1 : 0, ...x })); };
+  const tap = async el => { ev(el, 'pointerdown'); ev(el, 'pointerup'); el.click(); await wait(720); };
+  const hold = async (el, ms = 1100) => { ev(el, 'pointerdown'); await wait(ms); ev(el, 'pointerup'); await wait(30); };
+  return { c, q, qa, ev, tap, hold, calls, subs, up, end: () => c.remove() };
+};
+const last = c => JSON.stringify(c.calls.at(-1) || null), L = 'living';
+const SAME = ['Alex', 'Living', 'HDMI 1', 'Menu', 'Turquoise', 'Auto', 'Fajr', 'Asr', 'Maghrib', 'A · 3D', '2 min', '5 min', '15 min', '9 km/h', 'Volume', 'Source', 'climate.a', 'lock.none'];   /* identical in both languages */
+const texts = t => { const L = []; const w = document.createTreeWalker(t.c.shadowRoot, NodeFilter.SHOW_TEXT); while (w.nextNode()) if (!['STYLE', 'SCRIPT'].includes(w.currentNode.parentNode.nodeName)) L.push(w.currentNode.data.trim()); t.qa('[aria-label],[placeholder]').forEach(e => L.push(e.getAttribute('aria-label') || '', e.getAttribute('placeholder') || '')); return L.filter(Boolean); };
+const HOUSE = { 'light.a': ['on', { friendly_name: 'Ceiling', supported_color_modes: ['brightness'], brightness: 128 }], 'light.b': ['off', { friendly_name: 'Spot' }], 'light.c': ['unavailable', { friendly_name: 'Strip' }], 'switch.s': ['on', { friendly_name: 'Plug' }], 'cover.g': ['closed', { friendly_name: 'Garage door', device_class: 'garage' }], 'cover.s': ['opening', { friendly_name: 'Shade' }], 'vacuum.v': ['docked', { friendly_name: 'Robot' }], 'climate.a': ['cool', { friendly_name: 'AC', temperature: 22, current_temperature: 24, hvac_modes: ['off', 'cool', 'heat', 'dry', 'fan_only', 'auto'] }],
+  'media_player.tv': ['playing', { friendly_name: 'TV', device_class: 'tv', supported_features: 65535, volume_level: .4, source_list: ['HDMI 1'] }], 'media_player.sp': ['off', { friendly_name: 'Speaker', supported_features: 128 }], 'lock.f': ['locked', { friendly_name: 'Front' }], 'lock.k': ['jammed', { friendly_name: 'Back' }], 'switch.r1': ['off', { friendly_name: 'Relay 1' }], 'switch.r2': ['on', { friendly_name: 'Relay 2' }], 'sensor.b': ['12', { friendly_name: 'Remote battery', device_class: 'battery' }],
+  'weather.h': ['partlycloudy', { temperature: 21, apparent_temperature: 20, humidity: 50, wind_speed: 9 }], 'calendar.h': ['off', { friendly_name: 'Family' }], 'camera.a': ['unavailable', { friendly_name: 'Street' }] };
+const tour = async (t, see) => { await see('home'); for (const [k, id] of [['wx'], ['chk'], ['scn'], ['pri'], ['tv'], ['pal'], ['clim', 'climate.a'], ['lock', 'lock.f'], ['lock', 'lock.k'], ['lock', 'lock.none'], ['lum'], ['room', 'living'], ['room', 'front_door']]) { t.c.open(k, id); await wait(40); await see(k + ' ' + (id || '')); t.c.close(); } t.c.act('cal'); await wait(60); await see('cal'); t.c.close(); };
+const T = {
+  async english() {
+    const cfg = { lock: ['lock.f', 'lock.k'], door: ['switch.r1', 'switch.r2'], calendar: 'calendar.h' }, area = Object.fromEntries(Object.keys(HOUSE).filter(i => !/^(weather|calendar|camera|sensor)|r[12]$/.test(i)).map(i => [i, L])), opt = { cfg, area, areas: { living: 'Living' } };
+    const dark = Object.fromEntries(Object.entries(HOUSE).map(([i, [a, b]]) => [i, [i.startsWith('light.') ? 'off' : i === 'lock.f' ? 'unlocked' : i === 'cover.s' ? 'open' : i === 'vacuum.v' ? 'cleaning' : i === 'media_player.tv' ? 'paused' : i === 'climate.a' ? 'unavailable' : i === 'sensor.b' ? '80' : a, b]]));
+    const read = async lang => { const V = {}; for (const [n, st] of [['day', HOUSE], ['dark', dark]]) { const t = await mk(st, { ...opt, lang }); await tour(t, async k => { V[n + ' ' + k] = texts(t); }); t.end(); } return V; };
+    const names = Object.values(HOUSE).map(x => x[1].friendly_name), own = x => SAME.concat(names).includes(x) || !/[a-z]{2}/i.test(x), [e, f] = [await read('en'), await read('fr')], both = [];
+    for (const k in e) for (const x of e[k]) { let y = x; for (const n of names) y = y.replace(n, '').trim(); if (!own(x) && !own(y) && f[k].includes(x)) both.push(k + ': ' + x); }
+    ok('every text differs between English and French, ' + Object.keys(e).length + ' views', !both.length && Object.keys(e).length === 30 && Object.keys(e).every(k => e[k].length > 30 && e[k].length === f[k].length), both.length ? [...new Set(both)] : Object.keys(e).filter(k => e[k].length !== f[k].length));
+    const t = await mk(HOUSE, { ...opt, lang: 'en' }); ok('English: greeting, date and lock', /^Good /.test(t.q('h1').textContent) && /(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day/.test(t.q('.now').textContent) && t.q('.dkt').textContent === 'Locked', [t.q('h1').textContent, t.q('.now').textContent, t.q('.dkt').textContent]);
+    t.c.act('hm', 'heat'); t.c.toast(''); t.c.act('scene', 'pars'); await wait(20); ok('English: message after a scene', [...t.qa('.toast')].some(e => e.textContent === 'I’m leaving · 1 light'), [...t.qa('.toast')].map(e => e.textContent));
+    t.c.open('lock', 'lock.f'); await wait(40); t.c.hass = { ...t.c._h, language: 'fr', locale: { language: 'fr' } }; await wait(150); ok('language changed while open: everything follows', /^Bon/.test(t.q('h1').textContent) && t.q('.sheet .sh').textContent.includes('Serrure') && t.q('.dkt').textContent === 'Fermée' && t.q('[data-t="Pièces"]').textContent === 'Pièces' && t.q('[data-l="Météo"]').getAttribute('aria-label') === 'Météo', [t.q('h1').textContent, t.q('.sheet .sh').textContent, t.q('.dkt').textContent]); t.end();
+    const g = await mk(HOUSE, { ...opt, lang: 'de' }); ok('other language: English text, 24 h clock', /^Good /.test(g.q('h1').textContent) && !/[ap]m/i.test(g.q('.now').textContent), g.q('.now').textContent); g.end();
+    const h = await mk(HOUSE, { ...opt, lang: 'en', time: '24' }), i = await mk(HOUSE, { ...opt, lang: 'en', time: '12' }); ok('12 h or 24 h clock from the profile', !/[ap]m/i.test(h.q('.now').textContent) && /[AP]M/.test(i.q('.now').textContent), [h.q('.now').textContent, i.q('.now').textContent]); h.end(); i.end();
+    const j = await mk(HOUSE, { ...opt, lang: 'hi' }), k = await mk(HOUSE, { ...opt, lang: 'en_US' }), m = await mk(HOUSE, { ...opt, lang: '??' }); ok('clock of the language, odd language tags accepted', /pm|am/i.test(j.q('.now').textContent) && /[AP]M/.test(k.q('.now').textContent) && /^Good /.test(m.q('h1').textContent), [j, k, m].map(x => x.q('.now').textContent)); j.end(); k.end(); m.end();
+    const lang = (x, l, time) => { x.c.hass = { ...x.c._h, language: l, locale: { language: l, time_format: time } }; return wait(150); }, cams = { 'camera.a': ['idle', { friendly_name: 'Street' }], 'camera.b': ['idle', { friendly_name: 'Yard' }] };
+    const o = await mk({ ...HOUSE, ...cams }, { ...opt, cfg: { ...cfg, cameras: ['camera.a', 'camera.b'] }, lang: 'fr' }); o.c.gridOn(); await wait(60); const lit = () => o.qa('.cam.on').map(x => x.dataset.a + ':' + (x.dataset.id || '')).join(); const before = lit(); await lang(o, 'en'); ok('camera grid after a language change', before === 'grid:' && lit() === 'grid:' && /connecting/.test(o.q('.gl').textContent) && !/connexion/.test(o.q('.gl').textContent), [before, lit(), o.q('.gl').textContent]);
+    o.c.act('cal'); await wait(60); const box = o.q('.sheet input'); box.focus(); box.value = 'Dentist'; await lang(o, 'en', '24'); ok('typed text survives a clock change', o.q('.sheet input').value === 'Dentist', o.q('.sheet input').value); o.c.close(); o.c.shadowRoot.activeElement?.blur();
+    o.c.open('pal'); await wait(40); const pm = o.q('.sheet').textContent; o.c.close(); await lang(o, 'en', '12'); o.c.open('pal'); await wait(40); ok('night hours follow the clock', pm.includes('From 20:00') && pm.includes('until 06:00') && /From 8\sPM/.test(o.q('.sheet').textContent), pm.slice(-200)); o.end();
+    const s = await mk({ 'lock.f': ['unlocked', { friendly_name: 'Front' }] }, { cfg: { lock: 'lock.f' }, area: { 'lock.f': L }, areas: { living: 'Living' }, lang: 'en' }); s.c.open('room', 'living'); await wait(40); const names2 = s.qa('.sheet [data-a=lock]').map(x => x.getAttribute('aria-label')); ok('no button that only shows a lock is called Open or Lock', names2.length === 2 && names2.every(x => x === 'Details Front') && s.q('.dk[data-a=lock]').getAttribute('aria-label') === 'Door lock' && s.q('.quick [data-a=chk]').textContent.includes('Door unlocked'), [names2, s.q('.quick [data-a=chk]').textContent]); s.end();
+  },
+  async twoLocks() {
+    const t = await mk({ 'lock.car': ['locked', { friendly_name: 'Car' }], 'lock.front': ['locked', { friendly_name: 'Front' }], 'climate.a': ['cool', { friendly_name: 'AC A', temperature: 20, min_temp: 16, max_temp: 30 }], 'climate.b': ['cool', { friendly_name: 'AC B', temperature: 24, min_temp: 16, max_temp: 30 }] }, { cfg: { lock: ['lock.car', 'lock.front'] }, area: { 'lock.car': L, 'lock.front': L, 'climate.a': L, 'climate.b': L }, areas: { living: 'Living' } });
+    await t.tap(t.q('.room')); await t.tap(t.q('.sheet [data-a=lock][data-id="lock.front"]')); ok('tapped lock opens its own sheet', t.q('.sheet .sh').textContent.includes('Front'), t.q('.sheet').textContent);
+    await t.hold(t.q('[data-hold=unlock]')); ok('unlock goes to the tapped lock', last(t) === '["lock.unlock","lock.front"]', t.calls);
+    t.c.close(); await t.tap(t.q('.room')); await t.tap(t.q('.sheet [data-a=clim][data-id="climate.b"]')); await t.tap(t.q('.sheet [data-a=tmp][data-id="1"]')); ok('temperature goes to the tapped climate', last(t) === '["climate.set_temperature","climate.b"]', t.calls); t.end();
+  },
+  async noConfigLock() {
+    const t = await mk({ 'lock.front': ['locked', { friendly_name: 'Front' }] }); await t.tap(t.q('.dk[data-a=lock]'));
+    ok('no unlock button without the lock option', !t.q('[data-hold=unlock]')); t.c.act('unlock', 'lock.front'); ok('unlock refused without the lock option', !t.calls.length, t.calls); t.end();
+    const u = await mk({ 'lock.front': ['unlocked', { friendly_name: 'Front' }] }); await u.tap(u.q('.dk[data-a=lock]')); await u.tap(u.q('[data-a=dolock]')); ok('locking always possible', last(u) === '["lock.lock","lock.front"]', u.calls); u.end();
+  },
+  async holdCancel() {
+    const t = await mk({ 'lock.front': ['locked', { friendly_name: 'Front' }] }, { cfg: { lock: 'lock.front' } }); await t.tap(t.q('.dk[data-a=lock]')); const b = () => t.q('[data-hold=unlock]');
+    t.ev(b(), 'pointerdown'); await wait(200); t.ev(b(), 'pointermove', { clientX: 3, clientY: 3 }); await wait(1100); ok('moving off the button cancels the hold', !t.calls.length, t.calls); t.ev(b(), 'pointerup');
+    await wait(500); t.ev(b(), 'pointerdown', { button: 2 }); await wait(1200); ok('right button does nothing', !t.calls.length, t.calls); t.ev(b(), 'pointerup');
+    await wait(500); t.ev(b(), 'pointerdown'); await wait(200); t.c.close(); await wait(1100); ok('closing the sheet cancels the hold', !t.calls.length, t.calls);
+    await t.tap(t.q('.dk[data-a=lock]')); const cache = v => { Object.defineProperty(document, 'hidden', { value: v, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); }; t.ev(b(), 'pointerdown'); await wait(200); cache(true); await wait(1200); ok('a hidden page cancels the hold', !t.calls.length, t.calls); cache(false); t.end();
+    const u = await mk({ 'lock.front': ['locked', {}] }, { cfg: { lock: 'lock.front' } }); await u.tap(u.q('.dk[data-a=lock]')); await u.hold(u.q('[data-hold=unlock]'), 400); await wait(900); ok('short press does nothing', !u.calls.length, u.calls); u.end();
+  },
+  async lockStates() {
+    const n = {}; for (const s of ['unlocked', 'open', 'jammed', 'unknown']) { const t = await mk({ 'lock.a': [s, { friendly_name: 'A' }] }); t.c.act('lock'); await wait(20); n[s] = [!!t.q('[data-a=dolock]'), !t.q('.quick [data-a=chk]').textContent.includes('Tout va bien')]; t.end(); } ok('a lock that is not locked can be locked and is reported', Object.values(n).flat().every(Boolean), n);
+    const t = await mk({ 'lock.a': ['locked', { friendly_name: 'A' }], 'lock.b': ['locked', { friendly_name: 'B' }] }, { cfg: { lock: ['lock.a', 'lock.b'] } }); t.c.act('lock'); await wait(20); await t.tap(t.q('.sheet [data-id="lock.b"]')); await t.hold(t.q('[data-hold=unlock]')); ok('second lock without an area can be reached', last(t) === '["lock.unlock","lock.b"]', t.calls); t.end();
+    const u = await mk({ 'lock.a': ['locked', { friendly_name: 'A' }], 'lock.b': ['locked', { friendly_name: 'B' }] }, { cfg: { lock: ['lock.a', 'lock.b'] } }); u.c.act('lock'); await wait(20); const v = u.q('.sheet [data-id="lock.b"]'); u.ev(v, 'pointerdown'); u.ev(v, 'pointerup'); v.click(); await wait(60);
+    u.ev(u.q('[data-hold=unlock]'), 'pointerdown'); await wait(1400); ok('a press started before the sheet changes unlocks nothing', !u.calls.length && u.q('.sheet .sh').textContent.includes('B'), u.calls); u.end();
+    const w = await mk({ 'lock.b': ['locked', { friendly_name: 'B' }] }, { cfg: { lock: ['lock.gone', 'lock.b'] } }); w.c.act('lock'); await wait(20); ok('a missing first lock does not hide the second', w.q('.sheet .sh').textContent.includes('B'), w.q('.sheet').textContent); w.end();
+  },
+  async relays() {
+    const t = await mk({ 'switch.g': ['off', { friendly_name: 'Gate' }] }, { cfg: { door: 'switch.g' } }); t.c.hass = { ...t.c._h, entities: { 'switch.g': { hidden: true } } }; await t.up({ 'sensor.x': ['1'] }); ok('a hidden relay written in door still shows', !!t.q('.room[data-id=front_door]')); t.end();
+    const a = await mk({ 'switch.a': ['off'], 'switch.b': ['off'] }, { cfg: { door: ['switch.a', 'switch.b'] } }); a.c.act('room', 'front_door'); await wait(20); await a.tap(a.q('[data-id="porte:tous"]')); a.end();
+    const b = await mk({ 'switch.c': ['off'], 'switch.d': ['off'] }, { cfg: { door: ['switch.c', 'switch.d'] } }); b.c.act('room', 'front_door'); await wait(20); ok('relay choice is not shared between cards', !b.q('[data-hold=doors]')); b.end();
+    const N = k => ['off', { friendly_name: k }], r = await mk({ 'switch.a': N('A'), 'switch.b': N('B'), 'switch.c': N('C') }, { cfg: { door: ['switch.a', 'switch.b', 'switch.c'] } }); r.c.act('room', 'front_door'); await wait(20); await r.tap(r.q('[data-id="porte:switch.b"]'));
+    await r.up({ 'switch.a': null }); await wait(200); await r.hold(r.q('[data-hold=doors]')); ok('the chosen relay stays the same when another one disappears', JSON.stringify(r.calls) === '[["switch.toggle","switch.b"]]', r.calls); await wait(500);
+    await r.up({ 'switch.b': null }); await wait(500); ok('chosen relay gone: the card asks again', !r.q('[data-hold=doors]') && !!r.q('[data-id="porte:switch.c"]'), r.q('.sheet').textContent); r.end();
+  },
+  async cameras() {
+    const C = { 'camera.a': ['idle', { friendly_name: 'A' }], 'camera.b': ['idle', { friendly_name: 'B' }] }, t = await mk(C), noms = () => t.qa('.cam span').map(e => e.textContent).join(); await t.up({ 'camera.a': null, 'camera.b': null }); await t.up({ 'camera.a': ['idle', C['camera.a'][1]], 'camera.b': ['unavailable', C['camera.b'][1]] }); await t.up({ 'camera.b': ['idle'] });
+    ok('cameras come back after a restart', noms() === 'A,B', noms()); t.end();
+    const q = await mk({ ...C, 'camera.a_hd': ['idle', {}] }, { cfg: { cameras: [{ entity: 'camera.a', qualities: { '360p': 'camera.a', '1080p': 'camera.a_hd' } }] } }); q.c.cam('camera.a'); q.c.act('setq', 'camera.a_hd'); await wait(300); await q.up({ 'sensor.new': ['1'] }); ok('chosen camera quality is kept', q.c.hq === 'camera.a_hd', q.c.hq);
+    q.c.remove(); document.body.append(q.c); await wait(60); ok('one camera and its quality are kept when the card comes back', q.c.grid === false && q.c.hq === 'camera.a_hd', [q.c.grid, q.c.hq]); q.c.setConfig({ cameras: ['camera.b'] }); await wait(60); ok('another camera never shows the old stream', q.c.camId === 'camera.b' && !q.c.hq && !q.c.S['camera.a_hd'], [q.c.camId, q.c.hq]); q.end();
+    const s = await mk({ 'weather.a': ['sunny', { temperature: 5 }], 'weather.b': ['sunny', { temperature: 6 }] }, { cfg: { weather: 'weather.a' } }); s.c.asleep = true; s.c.setConfig({ weather: 'weather.b' }); await wait(30); s.c.wake(); await wait(30); ok('forecast comes back after sleep and a new configuration', s.subs.join() === 'weather.b', s.subs); s.end(); await wait(30); ok('and stops when the card leaves', !s.subs.length, s.subs);
+    const n = await mk({ 'light.a': ['on', {}] }, { area: { 'light.a': L }, areas: { living: 'Living' } }); ok('no camera: no empty panel', getComputedStyle(n.q('.stage')).display === 'none' && getComputedStyle(n.q('.cams')).display === 'none' && n.q('.room').getBoundingClientRect().width > 90); await n.up({ 'camera.z': ['idle', {}] }); ok('camera panel appears with the first camera', getComputedStyle(n.q('.stage')).display !== 'none'); n.end();
+  },
+  async live() {
+    const B = { supported_color_modes: ['brightness'] }, t = await mk({ 'light.a': ['on', { ...B, brightness: 128 }], 'light.b': ['on', { ...B, brightness: 128 }] }, { area: { 'light.a': L, 'light.b': L }, areas: { living: 'Living' } }); await t.tap(t.q('.room')); const r = t.q('.sheet input[type=range]');
+    t.ev(r, 'pointerdown'); r.focus(); r.value = 80; r.dispatchEvent(new Event('change', { bubbles: true, composed: true })); t.ev(r, 'pointerup'); await wait(500); await t.up({ 'light.a': ['on', { ...B, brightness: 204 }], 'light.b': ['off'] }); await wait(300); ok('sheet follows the home after a slider is moved', t.q('.sheet').textContent.includes('80 %') && t.q('.sheet').textContent.includes('Éteinte'), t.q('.sheet').textContent); t.end();
+    const k = await mk({ 'climate.a': ['cool', { friendly_name: 'AC', temperature: 21 }], 'sensor.t': ['20'] }, { cfg: { temperature_sensor: 'sensor.t' } }); await k.up({ 'sensor.t': ['26'] }); k.c.act('clim'); await wait(20); ok('temperature sensor is followed', k.q('.dct').textContent === '26°' && k.q('.sheet .sh').textContent.includes('26° dans'), [k.q('.dct').textContent, k.q('.sheet .sh').textContent]); k.end();
+    const w = await mk({ 'weather.a': ['sunny', { temperature: 1 }], 'weather.b': ['sunny', { temperature: 2 }] }, { cfg: { weather: 'weather.a' } }); w.c.setConfig({ weather: 'weather.b' }); await wait(60); ok('forecast follows a new configuration', w.subs.join() === 'weather.b', w.subs); w.end(); await wait(30); ok('nothing left open after removal', !w.subs.length, w.subs);
+    const d = await mk({ 'weather.a': ['sunny', {}] }, { attach: false }); ok('a card that is not shown opens nothing', !d.subs.length, d.subs); document.body.append(d.c); await wait(60); ok('and starts when it is shown', d.subs.length === 1, d.subs); d.end();
+  },
+  async icha() {
+    const D = Date; let t0; window.Date = class extends D { constructor(...a) { a.length ? super(...a) : super(t0); } static now() { return t0; } };
+    try { const lire = async h => { t0 = +new D(2027, 5, h > 12 ? 21 : 22, h, 20); const t = await mk({}, { lat: 48.86, lon: 2.35 }), p = t.c.nextP(); t.c.act('pri'); await wait(20); const n = t.qa('.sheet .pr b').filter(e => e.textContent.startsWith('Icha')).length, nx = t.qa('.sheet .nx b').map(e => e.textContent).join(); t.end(); return [p[0], n, nx, p[1].getHours()]; };
+      const s = await lire(23), m = await lire(0), tard = s[3] < 3; ok('Icha after midnight is still the next prayer', !tard || s[0] === 'Icha' && s[1] === 1 && m[0] === 'Icha' && m[2] === 'Icha cette nuit', [s, m]); } finally { window.Date = D; }
+  },
+  async twoCards() {
+    const S = { 'lock.a': ['locked', {}], 'lock.b': ['locked', {}] }, a = await mk(S, { cfg: { lock: 'lock.a' } }), b = await mk(S, { cfg: { lock: 'lock.b' } });
+    await a.tap(a.q('.dk[data-a=lock]')); await a.hold(a.q('[data-hold=unlock]')); ok('two cards keep their own settings', last(a) === '["lock.unlock","lock.a"]' && !b.calls.length, a.calls); a.end(); b.end();
+  },
+  async garage() {
+    const t = await mk({ 'cover.garage': ['closed', { friendly_name: 'Garage', device_class: 'garage' }], 'cover.blind': ['closed', { friendly_name: 'Blind' }] }, { area: { 'cover.garage': L, 'cover.blind': L }, areas: { living: 'Living' } }); await t.tap(t.q('.room'));
+    const g = t.q('[data-hold=cup]'); await t.tap(g); ok('garage does not open on a tap', !t.calls.length, t.calls); await wait(300); await t.hold(t.q('[data-hold=cup]')); ok('garage opens on a hold', last(t) === '["cover.open_cover","cover.garage"]', t.calls);
+    await wait(400); await t.tap(t.q('.sheet [data-a=cup][data-id="cover.blind"]')); ok('blind opens on a tap', last(t) === '["cover.open_cover","cover.blind"]', t.calls); t.end();
+  },
+  async frontDoorArea() {
+    const t = await mk({ 'light.porch': ['off', { friendly_name: 'Porch' }], 'lock.x': ['locked', { friendly_name: 'X' }] }, { area: { 'light.porch': 'front_door', 'lock.x': 'front_door' }, areas: { front_door: 'Porche' } });
+    ok('front_door area keeps its name', t.q('.room b').textContent === 'Porche', t.q('.room').textContent); await t.tap(t.q('.room')); ok('front_door area without relay is a normal room', !t.q('[data-hold=doors]') && !t.q('.seg') && t.qa('.sheet .pill,.sheet .row').length === 2, t.q('.sheet').textContent); t.end();
+  },
+  async door() {
+    const t = await mk({ 'switch.gate': ['off', { friendly_name: 'Gate' }], 'light.porch': ['off', { friendly_name: 'Porch' }] }, { cfg: { door: 'switch.gate' }, area: { 'light.porch': 'front_door' }, areas: { front_door: 'Porch' } });
+    await t.tap(t.q('.room')); ok('door relay: the other devices stay listed', t.q('.sheet').textContent.includes('Porch') && !!t.q('.sheet .pill')); await t.hold(t.q('[data-hold=doors]')); ok('door relay may be a switch', last(t) === '["switch.toggle","switch.gate"]', t.calls); t.end();
+    const u = await mk({ 'switch.a': ['off', { friendly_name: 'Gate A' }], 'button.b': ['unknown', { friendly_name: 'Gate B' }] }, { cfg: { door: ['switch.a', 'button.b'] } }); await u.tap(u.q('.room')); ok('two relays: choice shown', u.qa('.sheet .seg button').length === 3 && !u.q('[data-hold=doors]'));
+    await u.tap(u.q('[data-id="porte:tous"]')); await u.hold(u.q('[data-hold=doors]')); ok('two relays: each with its own service', JSON.stringify(u.calls) === '[["switch.toggle","switch.a"],["button.press","button.b"]]', u.calls); u.end();
+  },
+  async slider() {
+    const B = { supported_color_modes: ['brightness'], friendly_name: 'Lamp' }, t = await mk({ 'light.a': ['on', { ...B, brightness: 128 }] }, { area: { 'light.a': L }, areas: { living: 'Living' } }); await t.tap(t.q('.room')); const r = t.q('.sheet input[type=range]');
+    t.ev(r, 'pointerdown', { pointerType: 'touch' }); await t.up({ 'light.a': ['on', { ...B, brightness: 200 }] }); await wait(300); ok('a slider held by a finger is not replaced', t.q('.sheet input[type=range]') === r); t.ev(r, 'pointerup', { pointerType: 'touch' }); await wait(700); ok('and it follows the lamp again afterwards', +t.q('.sheet input[type=range]').value === 78, t.q('.sheet input[type=range]').value); t.end();
+  },
+  async springForward() {
+    const D = Date, z = new D(2027, 0, 1).getTimezoneOffset(); let j = null; for (let i = 0; i < 364 && !j; i++) if (new D(2027, 0, i + 1).getTimezoneOffset() > new D(2027, 0, i + 2).getTimezoneOffset()) j = i + 1;
+    const J = j ?? 86, t0 = +new D(2027, 0, J - 1, 23, 58), t = await mk({}); window.Date = class extends D { constructor(...a) { a.length ? super(...a) : super(t0); } static now() { return t0; } };
+    try { const p = t.c.nextP(); ok('the evening before the clocks change, Fajr is the next morning', p[0] === 'Fajr' && p[1].getDate() === new D(2027, 0, J).getDate(), String(p)); } finally { window.Date = D; } t.end();
+  },
+  async north() {
+    const D = Date, t0 = +new D(2027, 5, 21, 22, 30); window.Date = class extends D { constructor(...a) { a.length ? super(...a) : super(t0); } static now() { return t0; } };
+    try { const t = await mk({ 'weather.h': ['sunny', { temperature: 12.4 }] }, { lat: 59.33, lon: 18.07 }); ok('Stockholm in June does not stop the card', t.q('.dwt').textContent === '12°' && t.q('.quick').children.length >= 3, [t.q('.dwt').textContent, erreurs]); t.end(); } finally { window.Date = D; }
+    const u = await mk({ 'weather.h': ['sunny', { temperature: 12 }] }, { cfg: { prayer_times: false } }); ok('prayer_times: false hides the tile', !u.q('.quick [data-a=pri]')); u.end();
+  },
+  async empty() {
+    const n = erreurs.length, t = await mk({}); ok('empty home: no dead button', ['wx', 'cal', 'clim', 'lock'].every(k => getComputedStyle(t.q(`.dk[data-a=${k}]`)).display === 'none')); for (const k of ['wx', 'cal', 'clim', 'lock', 'lum', 'chk', 'scn', 'tv', 'pri', 'pal']) { t.c.act(k); await wait(30); } ok('empty home: every screen opens without an error', erreurs.length === n, erreurs); t.end();
+    const u = await mk({ 'weather.h': ['unavailable', {}] }, { cfg: { climate: 'climate.typo' } }); ok('weather without data shows --', u.q('.dwt').textContent === '--', u.q('.dwt').textContent); u.end();
+  },
+  async images() {
+    const n = erreurs.length, P = { friendly_name: 'TV', media_title: 'x' }, t = await mk({ 'media_player.a': ['playing', { ...P, entity_picture: '/img/100%.jpg' }], 'media_player.b': ['playing', { ...P, entity_picture: '/imageproxy?path=https%3A%2F%2Fx.y%2Fz.jpg&a=1' }], 'media_player.c': ['playing', { ...P, entity_picture: "/a');}<b x=\"1\">" }] }, { area: { 'media_player.a': L }, areas: { living: 'Living' } });
+    t.c.act('tv'); await wait(30); const s = t.qa('.sheet .art').map(e => e.style.backgroundImage); ok('media pictures: odd addresses are safe', erreurs.length === n && s[0].includes('100%.jpg') && s[1].includes('https%3A%2F%2Fx.y%2Fz.jpg&a=1') && !t.q('.sheet b[x]'), [s, erreurs]); t.end();
+  },
+  async names() {
+    const X = '<img src=x onerror="erreurs.push(\'XSS\')">', n = erreurs.length;
+    const t = await mk({ 'camera.a': ['idle', { friendly_name: "Cour de l'entrée & jardin" }], 'climate.a': [X, { friendly_name: X, temperature: X, current_temperature: 20, hvac_modes: [X] }], 'light.a': ['on', { friendly_name: X, icon: 'mdi:' + X }], 'vacuum.a': [X, { friendly_name: X }], 'media_player.a': ['playing', { friendly_name: X, media_title: X, source_list: [X], supported_features: 2052, volume_level: .2 }], 'weather.a': [X, { temperature: 5 }], 'lock.a': [X, { friendly_name: X }], 'calendar.a': ['off', { friendly_name: X }], 'switch.d': ['off', { friendly_name: X }], 'button.e': ['x', { friendly_name: X }] }, { cfg: { calendar: 'calendar.a', door: ['switch.d', 'button.e'] }, area: { 'climate.a': L, 'light.a': L, 'vacuum.a': L, 'media_player.a': L, 'lock.a': L }, areas: { living: X } });
+    t.c.cam('camera.a'); ok('camera name with an apostrophe', t.q('.cname').textContent === "Cour de l'entrée & jardin" && t.q('.cam').textContent === "Cour de l'entrée & jardin", t.q('.cname').textContent);
+    for (const a of [['room', L], ['room', 'front_door'], ['wx'], ['cal'], ['clim'], ['lock'], ['lum'], ['chk'], ['tv'], ['pri'], ['scn']]) { t.c.act(...a); await wait(40); } ok('no HTML injection from names or states', !erreurs.slice(n).includes('XSS') && !t.q('img[src=x]'), erreurs.slice(n)); t.end();
+  },
+  async checks() {
+    const t = await mk({ 'lock.a': ['locked', { friendly_name: 'A' }], 'lock.b': ['unlocked', { friendly_name: 'B' }] }, { cfg: { lock: 'lock.a' } }); ok('any open lock is reported', t.q('.quick [data-a=chk]').textContent.includes('Serrure ouverte'), t.q('.quick').textContent); t.c.act('chkgo', 'lock.b'); await wait(30); ok('report opens the right lock', t.q('.sheet .sh').textContent.includes('B ·'), t.q('.sheet').textContent); t.end();
+  },
+  async config() {
+    const t = await mk({ 'camera.a': ['idle', { friendly_name: 'A' }], 'camera.b': ['idle', { friendly_name: 'B' }], 'calendar.birthdays': ['off', { friendly_name: 'Birthdays' }] }); t.c.act('cal'); await wait(30); ok('no appointment form without the calendar option', !t.q('.form') && t.q('.sheet .sh').textContent.includes('Birthdays'));
+    t.c.setConfig({ cameras: [{ entity: 'camera.b', name: 'New' }] }); await wait(60); ok('a new configuration applies at once', t.q('.cams').textContent.trim() === 'New', t.q('.cams').textContent);
+    ok('not dark by default', !t.q('.dim').classList.contains('on')); t.c.preview = true; await wait(20); ok('editor preview does not cover the screen', getComputedStyle(t.q('.app')).position === 'relative'); t.c.preview = false; ok('full screen again after editing', getComputedStyle(t.q('.app')).position === 'fixed'); t.end();
+  },
+};
+(async () => {
+  const only = location.hash.slice(1); for (const [n, f] of Object.entries(T)) { if (only && !only.split(',').includes(n)) continue; try { await f(); } catch (e) { ok(n + ' ran', false, String(e.stack || e).slice(0, 260)); } }
+  ok('no script error', !erreurs.length, erreurs); out.textContent += `\n${total - bad}/${total}`; out.dataset.done = bad ? 'fail' : 'pass'; document.title = out.dataset.done;
+})();
+</script>
